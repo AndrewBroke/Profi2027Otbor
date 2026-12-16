@@ -1,141 +1,119 @@
-// Подключаем типы Unity.
+using System.Collections;
+using System.Numerics;
 using UnityEngine;
 
-// Класс управляет падающей фигурой.
 public class Tetromino : MonoBehaviour
 {
-    // Ссылка на поле.
     private Board board;
-    // Ссылка на менеджер игры.
     private GameManager gameManager;
-    // Позиция фигуры в сетке.
     private Vector2Int position;
-    // Смещения клеток относительно позиции фигуры.
     private Vector2Int[] offsets;
-    // Объекты клеток фигуры.
-    private Transform[] cells;
-    // Таймер падения.
-    private float fallTimer;
-    // Признак фиксации фигуры.
-    private bool locked;
-    // Признак квадратной фигуры.
     private bool isSquare;
 
-    // Получаем данные при создании фигуры.
-    public void Initialize(Board board, GameManager gameManager, Vector2Int position, Vector2Int[] offsets, Transform[] cells, bool isSquare)
+    public void Initialize(Board sceneBoard, GameManager sceneGameManager, bool isFigureSquare, Vector2Int figPos, Vector2Int[] figOffsets)
     {
-        // Сохраняем поле.
-        this.board = board;
-        // Сохраняем менеджер.
-        this.gameManager = gameManager;
-        // Сохраняем позицию.
-        this.position = position;
-        // Сохраняем смещения.
-        this.offsets = offsets;
-        // Сохраняем объекты клеток.
-        this.cells = cells;
-        // Запоминаем, является ли фигура квадратом.
-        this.isSquare = isSquare;
-        // Обновляем положение объектов.
-        UpdateTransforms();
+        board = sceneBoard;
+        isSquare = isFigureSquare;
+        position = figPos;
+        offsets = figOffsets;
+        gameManager = sceneGameManager;
+
+        StartCoroutine("Fall");
     }
 
-    // Обрабатываем ввод и падение каждый кадр.
-    private void Update()
+    private IEnumerator Fall()
     {
-        // Не обрабатываем уже закреплённую фигуру.
-        if (locked)
-            // Выходим из метода.
-            return;
-
-        // Проверяем нажатие влево.
-        if (Input.GetKeyDown(KeyCode.LeftArrow))
-            // Пробуем переместиться влево.
-            TryMove(Vector2Int.left);
-        // Проверяем нажатие вправо.
-        if (Input.GetKeyDown(KeyCode.RightArrow))
-            // Пробуем переместиться вправо.
-            TryMove(Vector2Int.right);
-        // Проверяем нажатие вверх или W.
-        if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
-            // Пробуем повернуть фигуру.
-            TryRotate();
-
-        // Накапливаем прошедшее время.
-        fallTimer += Time.deltaTime;
-        // При удержании вниз ускоряем падение.
-        float interval = Input.GetKey(KeyCode.DownArrow) ? 0.05f : gameManager.FallInterval;
-        // Проверяем, настало ли время шага.
-        if (fallTimer >= interval)
+        while (true)
         {
-            // Сбрасываем таймер.
-            fallTimer = 0f;
-            // Пробуем переместиться вниз.
+            if (Input.GetKey(KeyCode.DownArrow))
+            {
+                yield return new WaitForSeconds(0.05f);
+            }
+            else
+            {
+                yield return new WaitForSeconds(gameManager, FallInterval);
+            }
+            
+
             if (!TryMove(Vector2Int.down))
             {
-                // Отмечаем фигуру закреплённой.
-                locked = true;
-                // Передаём фигуру полю для фиксации.
-                board.LockFigure(this, position, offsets, cells);
-                // Прекращаем обработку кадра.
-                return;
+                board.LockFigure(this.position, offsets);
+                yield break;
             }
         }
-        // Сообщаем менеджеру время до следующего шага.
-        gameManager.SetTimeToNextStep(Mathf.Max(0f, interval - fallTimer));
     }
 
-    // Пробуем переместить фигуру.
+    public void CreateFigure()
+    {
+        int shape = Random.Range(0, 7);
+        Vector2Int[] figure = TetrominoDefinitions.GetFigure(shape);
+        Vector2Int spawnPosition = new Vector2Int(4, 20);
+
+        if (!IsValidPosition(spawnPosition, figure))
+        {
+            EndGame();
+            return;
+        }
+
+        GameObject figureParent = new GameObject("Tetromino");
+        figureParent.transform.position = new Vector3(spawnPosition.x, spawnPosition.y, 0);
+        currentFigure = figureParent.AddComponent<Tetromino>();
+
+        for (int i = 0; i < figure.Length; i++)
+        {
+            GameObject cell = Instantiate(cellPrefab, figureParent.transform);
+            cell.transform.localPosition = new Vector3(figure[i].x, figure[i].y);
+            cell.GetComponent<SpriteRenderer>().color = TetrominoDefinitions.GetColor(shape);
+        }
+
+        currentFigure.Initialize(this, gameManager, shape == 1, spawnPosition, figure);
+    }
+
+    private void UpdateTransforms()
+    {
+        transform.position = new Vector3(position.x, position.y, 0);
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            transform.GetChild(i).localPosition = new Vector3(offsets[i].x, offsets[i].y, 0);
+        }
+    }
+
     private bool TryMove(Vector2Int direction)
     {
-        // Вычисляем новую позицию.
         Vector2Int candidate = position + direction;
-        // Проверяем, допустима ли она.
-        if (!board.IsValid(candidate, offsets))
-            // Отклоняем недопустимое перемещение.
+        if (!Board.IsValidPosition(candidate, offsets))
+        {
             return false;
-
-        // Сохраняем новую позицию.
+        }
         position = candidate;
-        // Обновляем положение объектов.
         UpdateTransforms();
-        // Сообщаем об успешном перемещении.
         return true;
     }
 
-    // Пробуем повернуть фигуру.
     private void TryRotate()
     {
-        // Квадрат не вращается.
-        if (isSquare)
-            // Выходим из метода.
-            return;
-        // Создаём массив повёрнутых смещений.
+        if (isSquare) return;
         Vector2Int[] rotated = new Vector2Int[offsets.Length];
-        // Перебираем клетки.
         for (int i = 0; i < offsets.Length; i++)
-            // Поворачиваем каждое смещение на 90 градусов.
             rotated[i] = new Vector2Int(-offsets[i].y, offsets[i].x);
-
-        // Проверяем допустимость поворота.
-        if (!board.IsValid(position, rotated))
-            // Отклоняем недопустимый поворот.
-            return;
-
-        // Применяем новые смещения.
+        if (!board.IsValidPosition(position, rotated)) return;
         offsets = rotated;
-        // Обновляем положение клеток.
         UpdateTransforms();
     }
 
-    // Обновляем координаты объектов фигуры.
-    private void UpdateTransforms()
+
+    void Update()
     {
-        // Устанавливаем позицию родительского объекта.
-        transform.position = new Vector3(position.x, position.y, 0);
-        // Перебираем клетки.
-        for (int i = 0; i < offsets.Length; i++)
-            // Устанавливаем локальную позицию каждой клетки.
-            cells[i].localPosition = new Vector3(offsets[i].x, offsets[i].y, 0);
+        if (Input.GetKeyDown(KeyCode.LeftArrow))
+        TryMove(Vector2Int.left);
+
+        if(Input.GetKeyDown(KeyCode.RightArrow))
+        TryMove(Vector2Int.right);
+
+        if(Input.GetKeyDown(KeyCode.DownArrow))
+        TryMove(Vector2Int.down);
+
+        if(Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.w))
+        TryMove(Vector2Int.down);
     }
 }
